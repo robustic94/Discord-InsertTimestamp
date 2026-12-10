@@ -3,12 +3,11 @@
  * @author Robustic
  * @authorId 940193857579122718
  * @description Allows you to insert timestamp markdown with a convenient chat bar button
- * @version 1.0.0
+ * @version 1.0.1
  */
 
 "use strict";
 
-// Component & Webpack Destructuring
 var { useState, useMemo } = BdApi.React;
 var { Filters } = BdApi.Webpack;
 var { Button, Tooltip, Select } = BdApi.Components;
@@ -17,8 +16,6 @@ var [CalendarIcon] = BdApi.Webpack.getBulk(
   { filter: Filters.byStrings("M7 1a1 1 0 0 1 1 1v.75c0"), searchExports: true }
 );
 
-var Modal = BdApi.Webpack.getByKeys("Modal")?.Modal;
-var openModal = BdApi.Webpack.getByKeys("openModal")?.openModal;
 var Parser = BdApi.Webpack.getByKeys("parseTopic");
 var PreloadedUserSettings = BdApi.Webpack.getModule((m) => m.ProtoClass?.typeName?.endsWith("PreloadedUserSettings"), {
   searchExports: true
@@ -52,7 +49,17 @@ function getFallbackText(dateObj, fmt) {
   }
 }
 
-function PickerModal({ rootProps }) {
+function insertTimestampText(formatted) {
+  const ComponentDispatch = BdApi.Webpack.getModule((m) => m.emitter?._events?.INSERT_TEXT, {
+    searchExports: true
+  });
+  ComponentDispatch?.dispatchToLastSubscribed("INSERT_TEXT", {
+    rawText: formatted + " ",
+    plainText: formatted + " "
+  });
+}
+
+function PickerContent({ onInsertRef }) {
   const [value, setValue] = useState();
   const [format, setFormat] = useState("");
   
@@ -66,74 +73,68 @@ function PickerModal({ rootProps }) {
     return [formatted2, parsed];
   }, [time, format, targetDate]);
 
+  if (onInsertRef) {
+    onInsertRef.current = () => insertTimestampText(formatted);
+  }
+
   const selectOptions = useMemo(() => {
-    return FormatTypes.map((fmt) => {
-      return {
-        label: getFallbackText(targetDate, fmt),
-        value: fmt
-      };
-    });
+    return FormatTypes.map((fmt) => ({
+      label: getFallbackText(targetDate, fmt),
+      value: fmt
+    }));
   }, [targetDate]);
 
   const isLightTheme = PreloadedUserSettings?.getCurrentValue?.()?.appearance?.theme === 2;
 
-  return BdApi.React.createElement(
-    Modal || "div",
+  return BdApi.React.createElement(BdApi.React.Fragment, null, 
+    BdApi.React.createElement(
+      "input",
+      {
+        type: "datetime-local",
+        value,
+        className: cl("datetime-input"),
+        onChange: (e) => setValue(e.currentTarget.value),
+        style: {
+          colorScheme: isLightTheme ? "light" : "dark"
+        }
+      }
+    ), 
+    BdApi.React.createElement("div", { className: cl("format-title") }, "TIMESTAMP FORMAT"), 
+    BdApi.React.createElement(
+      "div",
+      { style: { margin: "8px 0 16px 0" } },
+      Select
+        ? BdApi.React.createElement(Select, {
+            options: selectOptions,
+            isSelected: (v) => v === format,
+            select: (v) => setFormat(v),
+            serialize: (v) => String(v)
+          })
+        : BdApi.React.createElement(
+            "select",
+            {
+              className: cl("fallback-select"),
+              value: format,
+              onChange: (e) => setFormat(e.target.value)
+            },
+            selectOptions.map((opt) => BdApi.React.createElement("option", { key: opt.value, value: opt.value }, opt.label))
+          )
+    ),
+    BdApi.React.createElement("div", { className: cl("preview-title") }, "PREVIEW"), 
+    BdApi.React.createElement("div", { className: cl("preview-text") }, rendered, " (", formatted, ")")
+  );
+}
+
+function openTimestampModal() {
+  const insertRef = { current: null };
+  BdApi.UI.showConfirmationModal(
+    "Timestamp Picker",
+    BdApi.React.createElement(PickerContent, { onInsertRef: insertRef }),
     {
-      title: "Timestamp Picker",
-      actions: [{
-        variant: "primary",
-        text: "Insert",
-        onClick: () => {
-          const ComponentDispatch = BdApi.Webpack.getModule((m) => m.emitter?._events?.INSERT_TEXT, {
-            searchExports: true
-          });
-          ComponentDispatch?.dispatchToLastSubscribed("INSERT_TEXT", {
-            rawText: formatted + " ",
-            plainText: formatted + " "
-          });
-          rootProps?.onClose?.();
-        }
-      }],
-      ...rootProps
-    },
-    BdApi.React.createElement(BdApi.React.Fragment, null, 
-      BdApi.React.createElement(
-        "input",
-        {
-          type: "datetime-local",
-          value,
-          className: cl("datetime-input"),
-          onChange: (e) => setValue(e.currentTarget.value),
-          style: {
-            colorScheme: isLightTheme ? "light" : "dark"
-          }
-        }
-      ), 
-      BdApi.React.createElement("div", { className: cl("format-title") }, "TIMESTAMP FORMAT"), 
-      BdApi.React.createElement(
-        "div",
-        { style: { margin: "8px 0 16px 0" } },
-        Select
-          ? BdApi.React.createElement(Select, {
-              options: selectOptions,
-              isSelected: (v) => v === format,
-              select: (v) => setFormat(v),
-              serialize: (v) => String(v)
-            })
-          : BdApi.React.createElement(
-              "select",
-              {
-                className: cl("fallback-select"),
-                value: format,
-                onChange: (e) => setFormat(e.target.value)
-              },
-              selectOptions.map((opt) => BdApi.React.createElement("option", { key: opt.value, value: opt.value }, opt.label))
-            )
-      ),
-      BdApi.React.createElement("div", { className: cl("preview-title") }, "PREVIEW"), 
-      BdApi.React.createElement("div", { className: cl("preview-text") }, rendered, " (", formatted, ")")
-    )
+      confirmText: "Insert",
+      cancelText: "Cancel",
+      onConfirm: () => insertRef.current?.()
+    }
   );
 }
 
@@ -143,16 +144,12 @@ function ChatBarComponent() {
     {
       className: cl("text-area-button"),
       "aria-haspopup": "dialog",
-      "aria-label": "",
+      "aria-label": "Insert Timestamp",
       size: "",
       look: Button?.Looks?.BLANK,
       onMouseEnter,
       onMouseLeave,
-      onClick: () => {
-        if (typeof openModal === "function") {
-          openModal((props) => BdApi.React.createElement(PickerModal, { rootProps: props }));
-        }
-      }
+      onClick: openTimestampModal
     },
     BdApi.React.createElement(
       "div",
@@ -170,8 +167,14 @@ function findInReactTree(root, filter) {
   });
 }
 
-// CSS with proper Discord variable fallbacks
 var styles_default = `
+.vbd-its-text-area-button {
+    padding: 0 4px;
+    margin: 0;
+    position: relative;
+    z-index: 1;
+}
+
 .vbd-its-datetime-input,
 .vbd-its-fallback-select {
     position: relative;
@@ -190,10 +193,6 @@ var styles_default = `
     transition: border-color 0.2s ease-in-out;
 }
 
-.vbd-its-text-area-button {
-    margin-left: -25px;
-    margin-right: -25px;
-}
 .vbd-its-datetime-input:focus,
 .vbd-its-fallback-select:focus {
     border-color: var(--brand-500, #5865f2);
